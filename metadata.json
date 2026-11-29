@@ -1,6 +1,6 @@
 {
-  "name": "Aperture",
-  "description": "Precision iOS-style camera app with live viewfinder controls, tap-to-focus, exposure slider, photographic filters, video recording, and quick review gallery.",
+  "name": "Zoomify Pro",
+  "description": "Professional Android camera & cinematic video app with Camera2 manual controls, hardware-validated 4K/60/120fps video, horizon lock, cinematic color filters, integrated media gallery, and persistent settings.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

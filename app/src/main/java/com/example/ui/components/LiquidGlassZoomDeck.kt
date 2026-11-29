@@ -66,6 +66,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -116,7 +118,7 @@ import com.example.ui.theme.CameraGlassBorder
 import com.example.ui.theme.CameraRed
 import com.example.ui.theme.CameraTextPrimary
 import com.example.ui.theme.CameraTextSecondary
-import com.example.ui.theme.CameraYellow
+import com.example.ui.theme.LocalAccentColor
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -161,7 +163,7 @@ private class LiquidGlassDomeShape(private val sagitta: Dp) : Shape {
 @Composable
 fun LiquidGlassZoomDeck(
     uiState: CameraUiState,
-    onZoomSelected: (Float) -> Unit,
+    onZoomDragDelta: (Float) -> Float,
     onZoomPresetSelected: (Float) -> Unit,
     onZoomDragStart: () -> Unit,
     onZoomDragEnd: () -> Unit,
@@ -178,11 +180,11 @@ fun LiquidGlassZoomDeck(
     onCaptureVideoSnapshot: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val minZ = uiState.capabilities.minZoomRatio.coerceAtLeast(0.5f)
     val maxZ = uiState.capabilities.maxZoomRatio.coerceAtLeast(minZ + 0.5f)
-    val currentZoom by rememberUpdatedState(uiState.zoomRatio)
     var lastHapticBucket by remember { mutableIntStateOf(-1) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
 
@@ -198,13 +200,13 @@ fun LiquidGlassZoomDeck(
     val sagittaDp by
         animateDpAsState(
             targetValue = if (isExpanded) 78.dp else 0.dp,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
             label = "domeSagitta",
         )
     val domeAlpha by
         animateFloatAsState(
             targetValue = if (isExpanded) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow),
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
             label = "domeAlpha",
         )
 
@@ -213,13 +215,7 @@ fun LiquidGlassZoomDeck(
         with(density) { headerHeightPx.toDp() } + if (isExpanded) 6.dp else 10.dp
 
     val handleZoomDragDelta: (Float) -> Unit = { dragAmount ->
-        val curOctave = ln(currentZoom.coerceAtLeast(0.1f)) / ln(2f)
-        val minOctave = ln(minZ) / ln(2f)
-        val maxOctave = ln(maxZ) / ln(2f)
-        val octaveDelta = -dragAmount / 260f
-        val nextOctave = (curOctave + octaveDelta).coerceIn(minOctave, maxOctave)
-        val nextZoom = 2f.pow(nextOctave).coerceIn(minZ, maxZ)
-        onZoomSelected(nextZoom)
+        val nextOctave = onZoomDragDelta(dragAmount)
         val bucket = (nextOctave * 8f).toInt()
         if (bucket != lastHapticBucket) {
             lastHapticBucket = bucket
@@ -277,46 +273,72 @@ fun LiquidGlassZoomDeck(
                             }
                             .graphicsLayer { alpha = domeAlpha }
                             .clip(domeShape)
-                            .drawBehind {
-                                val bmp = backdrop.blurredBitmap
-                                val b = domeBounds
-                                if (bmp != null &&
-                                    b != null &&
-                                    backdrop.rootWidthPx > 1f &&
-                                    backdrop.rootHeightPx > 1f &&
-                                    b.width > 1f &&
-                                    b.height > 1f
-                                ) {
-                                    val sx = bmp.width.toFloat() / backdrop.rootWidthPx
-                                    val sy = bmp.height.toFloat() / backdrop.rootHeightPx
-                                    val srcW = (b.width * sx * 0.92f).roundToInt().coerceIn(2, bmp.width)
-                                    val srcH = (b.height * sy * 0.92f).roundToInt().coerceIn(2, bmp.height)
-                                    val cx = (b.left + b.width * 0.5f) * sx
-                                    val cy = (b.top + b.height * 0.5f) * sy
-                                    val srcX = (cx - srcW * 0.5f).roundToInt().coerceIn(0, (bmp.width - srcW).coerceAtLeast(0))
-                                    val srcY = (cy - srcH * 0.5f).roundToInt().coerceIn(0, (bmp.height - srcH).coerceAtLeast(0))
-                                    drawImage(
-                                        image = bmp,
-                                        srcOffset = IntOffset(srcX, srcY),
-                                        srcSize = IntSize(srcW, srcH),
-                                        dstOffset = IntOffset.Zero,
-                                        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-                                        alpha = 0.96f,
-                                    )
-                                } else {
-                                    drawRect(color = Color(0x8810141C))
-                                }
-                            }
-                            .background(LiquidGlassBackdropTint)
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color(0x46FFFFFF),
-                                    0.28f to Color(0x20FFFFFF),
-                                    0.72f to Color(0x12FFFFFF),
-                                    1.0f to Color(0x32080A0E),
-                                )
-                            )
                 ) {
+                    // Blurred live camera backdrop behind the dome (Compose blur filter)
+                    Box(
+                        modifier =
+                            Modifier.fillMaxSize()
+                                .blur(
+                                    radius = 24.dp,
+                                    edgeTreatment = BlurredEdgeTreatment.Rectangle,
+                                )
+                                .drawBehind {
+                                    val bmp = backdrop.blurredBitmap
+                                    val b = domeBounds
+                                    if (bmp != null &&
+                                        b != null &&
+                                        backdrop.rootWidthPx > 1f &&
+                                        backdrop.rootHeightPx > 1f &&
+                                        b.width > 1f &&
+                                        b.height > 1f
+                                    ) {
+                                        val sx = bmp.width.toFloat() / backdrop.rootWidthPx
+                                        val sy = bmp.height.toFloat() / backdrop.rootHeightPx
+                                        val srcW = (b.width * sx * 0.90f).roundToInt().coerceIn(2, bmp.width)
+                                        val srcH = (b.height * sy * 0.90f).roundToInt().coerceIn(2, bmp.height)
+                                        val cx = (b.left + b.width * 0.5f) * sx
+                                        val cy = (b.top + b.height * 0.5f) * sy
+                                        val srcX =
+                                            (cx - srcW * 0.5f)
+                                                .roundToInt()
+                                                .coerceIn(0, (bmp.width - srcW).coerceAtLeast(0))
+                                        val srcY =
+                                            (cy - srcH * 0.5f)
+                                                .roundToInt()
+                                                .coerceIn(0, (bmp.height - srcH).coerceAtLeast(0))
+                                        drawImage(
+                                            image = bmp,
+                                            srcOffset = IntOffset(srcX, srcY),
+                                            srcSize = IntSize(srcW, srcH),
+                                            dstOffset = IntOffset.Zero,
+                                            dstSize =
+                                                IntSize(
+                                                    size.width.roundToInt().coerceAtLeast(1),
+                                                    size.height.roundToInt().coerceAtLeast(1),
+                                                ),
+                                            alpha = 0.95f,
+                                        )
+                                    } else {
+                                        drawRect(color = Color(0x960D1119))
+                                    }
+                                }
+                    )
+
+                    // Semi-transparent obsidian tint + subtle frosted bevel sheen + hairline specular arc
+                    Box(
+                        modifier =
+                            Modifier.fillMaxSize()
+                                .background(LiquidGlassBackdropTint)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color(0x28FFFFFF),
+                                        0.26f to Color(0x0EFFFFFF),
+                                        0.72f to Color(0x08FFFFFF),
+                                        1.0f to Color(0x2204060A),
+                                    )
+                                )
+                    )
+
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = size.width
                         val s = sagittaDp.toPx().coerceIn(8f, size.height * 0.45f)
@@ -334,8 +356,8 @@ fun LiquidGlassZoomDeck(
                         drawCircle(
                             brush =
                                 Brush.radialGradient(
-                                    0f to Color(0x2EFFFFFF),
-                                    0.65f to Color(0x0AFFFFFF),
+                                    0f to Color(0x20FFFFFF),
+                                    0.65f to Color(0x08FFFFFF),
                                     1f to Color.Transparent,
                                     center = Offset(halfW, s * 0.35f),
                                     radius = halfW * 0.72f,
@@ -357,13 +379,13 @@ fun LiquidGlassZoomDeck(
                             path = rimPath,
                             brush =
                                 Brush.horizontalGradient(
-                                    0.0f to Color(0x40FFFFFF),
-                                    0.35f to Color(0xBCFFFFFF),
-                                    0.50f to Color(0xF0FFFFFF),
-                                    0.65f to Color(0xBCFFFFFF),
-                                    1.0f to Color(0x40FFFFFF),
+                                    0.0f to Color(0x18FFFFFF),
+                                    0.32f to Color(0x52FFFFFF),
+                                    0.50f to Color(0x78FFFFFF),
+                                    0.68f to Color(0x52FFFFFF),
+                                    1.0f to Color(0x18FFFFFF),
                                 ),
-                            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
+                            style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round),
                         )
                     }
                 }
@@ -422,7 +444,7 @@ fun LiquidGlassZoomDeck(
                                             ),
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = CameraYellow,
+                                        color = accent,
                                     )
                                 }
                             } else {
@@ -637,6 +659,7 @@ private fun PortraitControlsBar(
     onToggleDepth: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -662,7 +685,7 @@ private fun PortraitControlsBar(
                 Text(
                     text = String.format(Locale.US, "ƒ/%.1f", aperture),
                     style = MaterialTheme.typography.labelLarge.copy(shadow = LiquidTextShadow),
-                    color = CameraYellow,
+                    color = accent,
                     fontWeight = FontWeight.Bold,
                 )
                 Slider(
@@ -671,8 +694,8 @@ private fun PortraitControlsBar(
                     valueRange = 1.4f..16.0f,
                     colors =
                         SliderDefaults.colors(
-                            thumbColor = CameraYellow,
-                            activeTrackColor = CameraYellow,
+                            thumbColor = accent,
+                            activeTrackColor = accent,
                             inactiveTrackColor = CameraGlassBorder,
                         ),
                     modifier = Modifier.weight(1f).testTag("portrait_depth_slider"),
@@ -699,7 +722,7 @@ private fun PortraitControlsBar(
                     text = stringResource(style.labelRes),
                     style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
                     fontSize = 11.sp,
-                    color = if (active) CameraYellow else CameraTextPrimary,
+                    color = if (active) accent else CameraTextPrimary,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     modifier =
                         Modifier.clip(RoundedCornerShape(14.dp))
@@ -738,12 +761,12 @@ private fun PortraitControlsBar(
                 modifier =
                     Modifier.clip(RoundedCornerShape(16.dp))
                         .background(
-                            if (showDepthSlider) CameraYellow.copy(alpha = 0.25f)
+                            if (showDepthSlider) accent.copy(alpha = 0.25f)
                             else Color(0x24FFFFFF)
                         )
                         .border(
                             1.dp,
-                            if (showDepthSlider) CameraYellow else Color(0x55FFFFFF),
+                            if (showDepthSlider) accent else Color(0x55FFFFFF),
                             RoundedCornerShape(16.dp),
                         )
                         .clickable(onClick = onToggleDepth)
@@ -754,7 +777,7 @@ private fun PortraitControlsBar(
                 Text(
                     text = String.format(Locale.US, "ƒ%.1f", aperture),
                     style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
-                    color = CameraYellow,
+                    color = accent,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -771,7 +794,7 @@ private fun PortraitControlsBar(
                     Text(
                         text = stringResource(option.labelRes),
                         style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
-                        color = if (active) CameraYellow else CameraTextPrimary,
+                        color = if (active) accent else CameraTextPrimary,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         modifier =
                             Modifier.clip(RoundedCornerShape(16.dp))
@@ -826,6 +849,7 @@ private fun CompactLiquidZoomPill(
     onZoomPresetSelected: (Float) -> Unit,
     onExpandFromActive: () -> Unit,
 ) {
+    val accent = LocalAccentColor.current
     val stops = uiState.zoomStops
     val closestStop = stops.minByOrNull { abs(it - uiState.zoomRatio) } ?: 1f
 
@@ -881,7 +905,7 @@ private fun CompactLiquidZoomPill(
                     style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isSelected) CameraYellow else CameraTextPrimary,
+                    color = if (isSelected) accent else CameraTextPrimary,
                 )
             }
 
@@ -903,20 +927,12 @@ private fun CurvedZoomArcSlider(
     maxZoom: Float,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     val density = LocalDensity.current
     val wheelCd = stringResource(R.string.cd_zoom_wheel)
 
-    // Slow, silky-smooth visual interpolation for curved dial rotation
-    val smoothZoom by
-        animateFloatAsState(
-            targetValue = zoomRatio,
-            animationSpec =
-                spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            label = "curvedDialZoom",
-        )
+    // Crisp, direct visual tracking without secondary spring lag (ZoomController handles fluid interpolation)
+    val smoothZoom = zoomRatio
 
     val numberPaint =
         remember(density) {
@@ -1008,7 +1024,7 @@ private fun CurvedZoomArcSlider(
                     rotate(degrees = deltaAngle, pivot = Offset(cx, cy)) {
                         drawLine(
                             color =
-                                (if (isNearCenter) CameraYellow else Color.White).copy(
+                                (if (isNearCenter) accent else Color.White).copy(
                                     alpha = 0.95f * edgeAlpha
                                 ),
                             start = Offset(cx, cy - (radius - 2.dp.toPx())),
@@ -1038,9 +1054,9 @@ private fun CurvedZoomArcSlider(
                 }
             }
 
-            // Fixed golden indicator needle at top-center apex
+            // Fixed indicator needle at top-center apex
             drawLine(
-                color = CameraYellow,
+                color = accent,
                 start = Offset(cx, 1.dp.toPx()),
                 end = Offset(cx, 16.dp.toPx()),
                 strokeWidth = 2.4.dp.toPx(),
@@ -1056,6 +1072,7 @@ private fun LiquidModeCarousel(
     onSelectMode: (CameraMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     val modes = CameraMode.entries
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedMode.ordinal)
 
@@ -1081,7 +1098,7 @@ private fun LiquidModeCarousel(
             val selected = mode == selectedMode
             val textColor by
                 animateColorAsState(
-                    targetValue = if (selected) CameraYellow else CameraTextPrimary,
+                    targetValue = if (selected) accent else CameraTextPrimary,
                     label = "modeTextColor",
                 )
             val labelText = stringResource(mode.labelRes)
@@ -1091,10 +1108,10 @@ private fun LiquidModeCarousel(
                         .clip(RoundedCornerShape(15.dp))
                         .then(
                             if (selected) {
-                                Modifier.background(Color(0x36FFD60A))
+                                Modifier.background(accent.copy(alpha = 0.21f))
                                     .border(
                                         width = 1.dp,
-                                        color = CameraYellow.copy(alpha = 0.65f),
+                                        color = accent.copy(alpha = 0.65f),
                                         shape = RoundedCornerShape(15.dp),
                                     )
                             } else {
@@ -1127,6 +1144,7 @@ fun IosShutterButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -1160,7 +1178,7 @@ fun IosShutterButton(
         animateColorAsState(
             targetValue =
                 when {
-                    isCountdownActive -> CameraYellow
+                    isCountdownActive -> accent
                     isVideoMode -> CameraRed
                     else -> CameraTextPrimary
                 },

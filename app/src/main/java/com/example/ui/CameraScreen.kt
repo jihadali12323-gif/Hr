@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -75,16 +74,19 @@ import com.example.R
 import com.example.model.CameraMode
 import com.example.model.CameraUiState
 import com.example.model.DrawerSection
+import com.example.ui.components.CinematicGlassPanel
 import com.example.ui.components.ColorStylesSheet
+import com.example.ui.components.GalleryScreen
 import com.example.ui.components.GlassBackdropState
 import com.example.ui.components.IosShutterButton
 import com.example.ui.components.LiquidGlassBackdropTint
 import com.example.ui.components.LiquidGlassSpecularBorder
 import com.example.ui.components.LiquidGlassSurfaceFill
 import com.example.ui.components.LiquidGlassZoomDeck
+import com.example.ui.components.LiquidTextShadow
 import com.example.ui.components.LocalGlassBackdrop
 import com.example.ui.components.ProDrawerTray
-import com.example.ui.components.QuickReviewSheet
+import com.example.ui.components.SettingsScreen
 import com.example.ui.components.TopControlBar
 import com.example.ui.components.ViewfinderStage
 import com.example.ui.components.formatZoomLabel
@@ -95,7 +97,7 @@ import com.example.ui.theme.CameraSurface
 import com.example.ui.theme.CameraTextMuted
 import com.example.ui.theme.CameraTextPrimary
 import com.example.ui.theme.CameraTextSecondary
-import com.example.ui.theme.CameraYellow
+import com.example.ui.theme.LocalAccentColor
 import java.util.Locale
 
 @Composable
@@ -106,6 +108,7 @@ fun CameraScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val accent = LocalAccentColor.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -139,7 +142,12 @@ fun CameraScreen(
         }
     }
 
-    BackHandler(enabled = uiState.drawerSection != DrawerSection.NONE && !uiState.isGalleryOpen) {
+    BackHandler(
+        enabled =
+            uiState.drawerSection != DrawerSection.NONE &&
+                !uiState.isGalleryOpen &&
+                !uiState.isSettingsOpen
+    ) {
         viewModel.closeDrawer()
     }
 
@@ -149,10 +157,14 @@ fun CameraScreen(
         hasCameraPermission,
         previewViewRef,
         uiState.isFrontCamera,
+        uiState.selectedLensId,
         uiState.mode.isVideoMode,
         uiState.mode == CameraMode.SLO_MO,
         uiState.videoResolution,
+        uiState.videoBitrate,
         uiState.stabilizationMode,
+        uiState.selectedPhotoResolution,
+        uiState.rawCaptureEnabled,
     ) {
         val pv = previewViewRef ?: return@LaunchedEffect
         if (hasCameraPermission) {
@@ -193,9 +205,10 @@ fun CameraScreen(
         ) {
             if (!hasCameraPermission) {
                 CameraPermissionPrompt(
+                    accent = accent,
                     onRequestPermission = {
                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
+                    },
                 )
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -220,17 +233,42 @@ fun CameraScreen(
                 }
             }
 
-            // Full-Screen Quick Review Lightbox
+            // Full-Screen Integrated Gallery (Grid + Swipeable Viewer + EXIF + Save Copy)
             AnimatedVisibility(
                 visible = uiState.isGalleryOpen,
                 enter = fadeIn() + slideInVertically { it / 8 },
                 exit = fadeOut() + slideOutVertically { it / 8 },
             ) {
-                QuickReviewSheet(
+                GalleryScreen(
                     items = uiState.capturedItems,
-                    initialIndex = uiState.gallerySelectedIndex,
+                    selectedIndex = uiState.gallerySelectedIndex,
+                    onSelectViewerIndex = viewModel::openGalleryViewer,
+                    onOpenGrid = viewModel::openGalleryGrid,
                     onClose = viewModel::closeGallery,
                     onDelete = viewModel::deleteMedia,
+                    onSaveCopy = viewModel::saveCopyToStorage,
+                    onLoadExifDetails = viewModel::loadExifDetails,
+                )
+            }
+
+            // Dedicated Persistent Settings Screen
+            AnimatedVisibility(
+                visible = uiState.isSettingsOpen,
+                enter = fadeIn() + slideInVertically { it / 8 },
+                exit = fadeOut() + slideOutVertically { it / 8 },
+            ) {
+                SettingsScreen(
+                    uiState = uiState,
+                    onClose = viewModel::closeSettings,
+                    onPhotoQualitySelected = viewModel::updatePhotoQuality,
+                    onVideoResolutionSelected = viewModel::updatePreferredVideoResolution,
+                    onGridStyleSelected = viewModel::updateGridStyle,
+                    onDefaultCameraSelected = viewModel::updateDefaultCameraFront,
+                    onDefaultStabSelected = viewModel::updateDefaultStabilization,
+                    onSaveLocationSelected = viewModel::updateSaveLocation,
+                    onShutterSoundChanged = viewModel::updateShutterSound,
+                    onTimerSoundChanged = viewModel::updateTimerSound,
+                    onThemeSelected = viewModel::updateAppTheme,
                 )
             }
         }
@@ -245,8 +283,8 @@ private fun PortraitCameraLayout(
     onGlassBackdropUpdated: (ImageBitmap?) -> Unit,
     onShutterClick: () -> Unit,
 ) {
+    val accent = LocalAccentColor.current
     Box(modifier = Modifier.fillMaxSize().background(CameraBlack)) {
-        // Full-bleed live camera feed behind both the top bar and translucent Liquid Glass dome
         ViewfinderStage(
             uiState = uiState,
             onPreviewViewReady = onPreviewViewReady,
@@ -258,7 +296,6 @@ private fun PortraitCameraLayout(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top Bar + Expandable Liquid Glass Settings & Color Styles Drawers
         Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
             TopControlBar(
                 uiState = uiState,
@@ -267,30 +304,44 @@ private fun PortraitCameraLayout(
                 onFormatBadgeClick = viewModel::cycleTopFormatBadge,
                 onStabilizationClick = viewModel::cycleStabilizationMode,
                 onColorStylesToggle = { viewModel.toggleDrawer(DrawerSection.COLOR_STYLES) },
-                onSettingsToggle = { viewModel.toggleDrawer(DrawerSection.PRO_CONTROLS) },
+                onProDrawerToggle = { viewModel.toggleDrawer(DrawerSection.PRO_CONTROLS) },
+                onOpenSettings = viewModel::openSettings,
             )
 
             ProDrawerTray(
                 uiState = uiState,
                 onTimerClick = viewModel::cycleTimer,
                 onAspectRatioClick = { viewModel.setAspectRatio(uiState.aspectRatio.next()) },
-                onSelectVideoResolution = viewModel::setVideoResolution,
-                onSelectStabilization = viewModel::setStabilizationMode,
-                onExposureChange = viewModel::setExposureIndex,
                 onToggleGrid = viewModel::toggleGrid,
                 onToggleLevel = viewModel::toggleLevel,
-                onSelectFilter = viewModel::setFilter,
+                onToggleRawCapture = viewModel::toggleRawCapture,
+                onSelectLens = viewModel::selectLens,
+                onSelectPhotoResolution = viewModel::selectPhotoResolution,
+                onSelectVideoResolution = viewModel::setVideoResolution,
+                onSelectVideoBitrate = viewModel::setVideoBitrate,
+                onSelectStabilization = viewModel::setStabilizationMode,
+                onManualIsoChange = viewModel::setManualIso,
+                onResetIsoAuto = viewModel::resetIsoAuto,
+                onManualShutterChange = viewModel::setManualShutter,
+                onResetShutterAuto = viewModel::resetShutterAuto,
+                onManualFocusChange = viewModel::setManualFocus,
+                onResetAutoFocus = viewModel::resetAutoFocus,
+                onSelectWhiteBalance = viewModel::setWhiteBalance,
+                onExposureChange = viewModel::setExposureIndex,
+                onResetAllManual = viewModel::resetAllManualControls,
+                onOpenSettings = viewModel::openSettings,
             )
 
             ColorStylesSheet(
                 uiState = uiState,
                 onSelectFilter = viewModel::setFilter,
+                onToggleFilterEnabled = viewModel::setFilterEnabled,
                 onUpdateGrading = viewModel::updateColorGrading,
                 onReset = viewModel::resetColorStyle,
                 onClose = viewModel::closeDrawer,
             )
 
-            androidx.compose.animation.AnimatedVisibility(
+            AnimatedVisibility(
                 visible = uiState.statusBanner != null,
                 enter = fadeIn() + slideInVertically { -it / 2 },
                 exit = fadeOut() + slideOutVertically { -it / 2 },
@@ -299,12 +350,20 @@ private fun PortraitCameraLayout(
                 uiState.statusBanner?.let { msg ->
                     Text(
                         text = msg,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CameraBlack,
+                        style = MaterialTheme.typography.labelMedium.copy(shadow = LiquidTextShadow),
+                        color = accent,
                         fontWeight = FontWeight.SemiBold,
                         modifier =
-                            Modifier.clip(RoundedCornerShape(16.dp))
-                                .background(CameraYellow)
+                            Modifier.liquidGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    cornerRadius = 18.dp,
+                                    tintColor = accent.copy(alpha = 0.16f),
+                                )
+                                .border(
+                                    1.dp,
+                                    accent.copy(alpha = 0.45f),
+                                    RoundedCornerShape(18.dp),
+                                )
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                                 .testTag("status_banner"),
                     )
@@ -312,11 +371,10 @@ private fun PortraitCameraLayout(
             }
         }
 
-        // Bottom Liquid Glass Zoom Pill / Semi-Circular Curved Wheel + Portrait Blur + Bottom Controls
         if (uiState.countdownRemaining == 0) {
             LiquidGlassZoomDeck(
                 uiState = uiState,
-                onZoomSelected = viewModel::setZoomRatio,
+                onZoomDragDelta = viewModel::dragZoomBy,
                 onZoomPresetSelected = viewModel::animateZoomTo,
                 onZoomDragStart = viewModel::onZoomDragStart,
                 onZoomDragEnd = viewModel::onZoomDragEnd,
@@ -328,7 +386,9 @@ private fun PortraitCameraLayout(
                 onTogglePortraitDepth = viewModel::togglePortraitDepthSlider,
                 onShutterClick = onShutterClick,
                 onFlipCamera = viewModel::flipCamera,
-                onOpenGallery = { viewModel.openGallery(0) },
+                onOpenGallery = {
+                    viewModel.openGallery(if (uiState.capturedItems.isNotEmpty()) 0 else null)
+                },
                 onTogglePauseRecording = viewModel::togglePauseRecording,
                 onCaptureVideoSnapshot = viewModel::captureVideoSnapshot,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -345,18 +405,20 @@ private fun LandscapeCameraLayout(
     onGlassBackdropUpdated: (ImageBitmap?) -> Unit,
     onShutterClick: () -> Unit,
 ) {
-    Row(modifier = Modifier.fillMaxSize().background(CameraBlack)) {
-        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            ViewfinderStage(
-                uiState = uiState,
-                onPreviewViewReady = onPreviewViewReady,
-                onGlassBackdropUpdated = onGlassBackdropUpdated,
-                onTapFocus = viewModel::onViewfinderTap,
-                onLongPressFocusLock = viewModel::onViewfinderLongPress,
-                onUnlockFocus = viewModel::unlockFocus,
-                onPinchZoom = viewModel::setZoomRatio,
-            )
+    val accent = LocalAccentColor.current
+    Box(modifier = Modifier.fillMaxSize().background(CameraBlack)) {
+        ViewfinderStage(
+            uiState = uiState,
+            onPreviewViewReady = onPreviewViewReady,
+            onGlassBackdropUpdated = onGlassBackdropUpdated,
+            onTapFocus = viewModel::onViewfinderTap,
+            onLongPressFocusLock = viewModel::onViewfinderLongPress,
+            onUnlockFocus = viewModel::unlockFocus,
+            onPinchZoom = viewModel::setZoomRatio,
+            modifier = Modifier.fillMaxSize(),
+        )
 
+        Box(modifier = Modifier.fillMaxSize().padding(end = 152.dp)) {
             Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                 TopControlBar(
                     uiState = uiState,
@@ -365,29 +427,74 @@ private fun LandscapeCameraLayout(
                     onFormatBadgeClick = viewModel::cycleTopFormatBadge,
                     onStabilizationClick = viewModel::cycleStabilizationMode,
                     onColorStylesToggle = { viewModel.toggleDrawer(DrawerSection.COLOR_STYLES) },
-                    onSettingsToggle = { viewModel.toggleDrawer(DrawerSection.PRO_CONTROLS) },
+                    onProDrawerToggle = { viewModel.toggleDrawer(DrawerSection.PRO_CONTROLS) },
+                    onOpenSettings = viewModel::openSettings,
                 )
                 ProDrawerTray(
                     uiState = uiState,
                     onTimerClick = viewModel::cycleTimer,
                     onAspectRatioClick = { viewModel.setAspectRatio(uiState.aspectRatio.next()) },
-                    onSelectVideoResolution = viewModel::setVideoResolution,
-                    onSelectStabilization = viewModel::setStabilizationMode,
-                    onExposureChange = viewModel::setExposureIndex,
                     onToggleGrid = viewModel::toggleGrid,
                     onToggleLevel = viewModel::toggleLevel,
-                    onSelectFilter = viewModel::setFilter,
+                    onToggleRawCapture = viewModel::toggleRawCapture,
+                    onSelectLens = viewModel::selectLens,
+                    onSelectPhotoResolution = viewModel::selectPhotoResolution,
+                    onSelectVideoResolution = viewModel::setVideoResolution,
+                    onSelectVideoBitrate = viewModel::setVideoBitrate,
+                    onSelectStabilization = viewModel::setStabilizationMode,
+                    onManualIsoChange = viewModel::setManualIso,
+                    onResetIsoAuto = viewModel::resetIsoAuto,
+                    onManualShutterChange = viewModel::setManualShutter,
+                    onResetShutterAuto = viewModel::resetShutterAuto,
+                    onManualFocusChange = viewModel::setManualFocus,
+                    onResetAutoFocus = viewModel::resetAutoFocus,
+                    onSelectWhiteBalance = viewModel::setWhiteBalance,
+                    onExposureChange = viewModel::setExposureIndex,
+                    onResetAllManual = viewModel::resetAllManualControls,
+                    onOpenSettings = viewModel::openSettings,
                 )
                 ColorStylesSheet(
                     uiState = uiState,
                     onSelectFilter = viewModel::setFilter,
+                    onToggleFilterEnabled = viewModel::setFilterEnabled,
                     onUpdateGrading = viewModel::updateColorGrading,
                     onReset = viewModel::resetColorStyle,
                     onClose = viewModel::closeDrawer,
                 )
+
+                AnimatedVisibility(
+                    visible = uiState.statusBanner != null,
+                    enter = fadeIn() + slideInVertically { -it / 2 },
+                    exit = fadeOut() + slideOutVertically { -it / 2 },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
+                ) {
+                    uiState.statusBanner?.let { msg ->
+                        Text(
+                            text = msg,
+                            style =
+                                MaterialTheme.typography.labelMedium.copy(
+                                    shadow = LiquidTextShadow
+                                ),
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier =
+                                Modifier.liquidGlassSurface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        cornerRadius = 18.dp,
+                                        tintColor = accent.copy(alpha = 0.16f),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        accent.copy(alpha = 0.45f),
+                                        RoundedCornerShape(18.dp),
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .testTag("status_banner"),
+                        )
+                    }
+                }
             }
 
-            // Landscape Liquid Glass Zoom Slider Pill
             if (uiState.countdownRemaining == 0) {
                 Row(
                     modifier =
@@ -406,7 +513,7 @@ private fun LandscapeCameraLayout(
                     Text(
                         text = "${formatZoomLabel(uiState.zoomRatio)}x",
                         style = MaterialTheme.typography.labelLarge,
-                        color = CameraYellow,
+                        color = accent,
                     )
                     Slider(
                         value = uiState.zoomRatio,
@@ -416,8 +523,8 @@ private fun LandscapeCameraLayout(
                                 .coerceAtLeast(uiState.capabilities.minZoomRatio + 0.5f),
                         colors =
                             SliderDefaults.colors(
-                                thumbColor = CameraYellow,
-                                activeTrackColor = CameraYellow,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = CameraGlassBorder,
                             ),
                         modifier = Modifier.weight(1f).testTag("landscape_zoom_slider"),
@@ -426,104 +533,115 @@ private fun LandscapeCameraLayout(
             }
         }
 
-        // Trailing Liquid Glass Shutter & Mode Rail for Tablets / Landscape Phones
-        Column(
+        CinematicGlassPanel(
+            shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
+            cornerRadius = 28.dp,
+            blurRadius = 22.dp,
             modifier =
-                Modifier.width(142.dp)
-                    .fillMaxHeight()
-                    .background(Color(0xAA0D0D11))
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(vertical = 16.dp, horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+                Modifier.align(Alignment.CenterEnd)
+                    .width(148.dp)
+                    .fillMaxHeight(),
         ) {
             Column(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(vertical = 16.dp, horizontal = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                CameraMode.entries.forEach { mode ->
-                    val selected = mode == uiState.mode
-                    val raw = stringResource(mode.labelRes)
-                    val title =
-                        raw.lowercase(Locale.getDefault()).replaceFirstChar {
-                            it.titlecase(Locale.getDefault())
-                        }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) CameraYellow else CameraTextSecondary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier =
-                            Modifier.clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !uiState.isRecording) {
-                                    viewModel.selectMode(mode)
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-
-            IosShutterButton(
-                isVideoMode = uiState.mode.isVideoMode,
-                isRecording = uiState.isRecording,
-                isCountdownActive = uiState.countdownRemaining > 0,
-                enabled = uiState.cameraAvailable && !uiState.isCapturing,
-                onClick = onShutterClick,
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val latest = uiState.capturedItems.firstOrNull()
-                Box(
-                    modifier =
-                        Modifier.minimumInteractiveComponentSize()
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LiquidGlassBackdropTint)
-                            .background(LiquidGlassSurfaceFill)
-                            .border(1.25.dp, LiquidGlassSpecularBorder, RoundedCornerShape(12.dp))
-                            .clickable(enabled = !uiState.isRecording) { viewModel.openGallery(0) }
-                            .testTag("landscape_gallery_button"),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (latest != null) {
-                        AsyncImage(
-                            model = latest.uri,
-                            contentDescription = stringResource(R.string.cd_gallery_preview),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = stringResource(R.string.cd_gallery_preview),
-                            tint = CameraTextMuted,
-                            modifier = Modifier.size(20.dp),
+                    CameraMode.entries.forEach { mode ->
+                        val selected = mode == uiState.mode
+                        val raw = stringResource(mode.labelRes)
+                        val title =
+                            raw.lowercase(Locale.getDefault()).replaceFirstChar {
+                                it.titlecase(Locale.getDefault())
+                            }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) accent else CameraTextSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier =
+                                Modifier.clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !uiState.isRecording) {
+                                        viewModel.selectMode(mode)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
                 }
 
-                Box(
-                    modifier =
-                        Modifier.minimumInteractiveComponentSize()
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(LiquidGlassBackdropTint)
-                            .background(LiquidGlassSurfaceFill)
-                            .border(1.25.dp, LiquidGlassSpecularBorder, CircleShape)
-                            .clickable(enabled = !uiState.isRecording) { viewModel.flipCamera() }
-                            .testTag("landscape_flip_button"),
-                    contentAlignment = Alignment.Center,
+                IosShutterButton(
+                    isVideoMode = uiState.mode.isVideoMode,
+                    isRecording = uiState.isRecording,
+                    isCountdownActive = uiState.countdownRemaining > 0,
+                    enabled = uiState.cameraAvailable && !uiState.isCapturing,
+                    onClick = onShutterClick,
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cached,
-                        contentDescription = stringResource(R.string.cd_flip_camera),
-                        tint = CameraTextPrimary,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    val latest = uiState.capturedItems.firstOrNull()
+                    Box(
+                        modifier =
+                            Modifier.minimumInteractiveComponentSize()
+                                .size(44.dp)
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    cornerRadius = 12.dp,
+                                )
+                                .clickable(enabled = !uiState.isRecording) {
+                                    viewModel.openGallery(
+                                        if (uiState.capturedItems.isNotEmpty()) 0 else null
+                                    )
+                                }
+                                .testTag("landscape_gallery_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (latest != null) {
+                            AsyncImage(
+                                model = latest.uri,
+                                contentDescription = stringResource(R.string.cd_gallery_preview),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = stringResource(R.string.cd_gallery_preview),
+                                tint = CameraTextMuted,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier =
+                            Modifier.minimumInteractiveComponentSize()
+                                .size(44.dp)
+                                .liquidGlassSurface(
+                                    shape = CircleShape,
+                                    cornerRadius = 22.dp,
+                                )
+                                .clickable(enabled = !uiState.isRecording) { viewModel.flipCamera() }
+                                .testTag("landscape_flip_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cached,
+                            contentDescription = stringResource(R.string.cd_flip_camera),
+                            tint = CameraTextPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }
@@ -531,7 +649,10 @@ private fun LandscapeCameraLayout(
 }
 
 @Composable
-private fun CameraPermissionPrompt(onRequestPermission: () -> Unit) {
+private fun CameraPermissionPrompt(
+    accent: Color,
+    onRequestPermission: () -> Unit,
+) {
     Box(
         modifier =
             Modifier.fillMaxSize()
@@ -554,14 +675,14 @@ private fun CameraPermissionPrompt(onRequestPermission: () -> Unit) {
                 modifier =
                     Modifier.size(72.dp)
                         .clip(CircleShape)
-                        .background(CameraYellow.copy(alpha = 0.14f))
-                        .border(1.5.dp, CameraYellow.copy(alpha = 0.5f), CircleShape),
+                        .background(accent.copy(alpha = 0.14f))
+                        .border(1.5.dp, accent.copy(alpha = 0.5f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PhotoCamera,
                     contentDescription = null,
-                    tint = CameraYellow,
+                    tint = accent,
                     modifier = Modifier.size(34.dp),
                 )
             }
@@ -590,7 +711,7 @@ private fun CameraPermissionPrompt(onRequestPermission: () -> Unit) {
                 onClick = onRequestPermission,
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = CameraYellow,
+                        containerColor = accent,
                         contentColor = CameraBlack,
                     ),
                 shape = RoundedCornerShape(24.dp),

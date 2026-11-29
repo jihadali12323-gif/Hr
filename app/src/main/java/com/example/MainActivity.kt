@@ -6,7 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.CameraScreen
+import com.example.ui.CameraViewModel
 import com.example.ui.theme.ApertureTheme
 
 class MainActivity : ComponentActivity() {
@@ -17,8 +21,10 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
-            ApertureTheme {
-                CameraScreen()
+            val cameraViewModel: CameraViewModel = viewModel()
+            val uiState by cameraViewModel.uiState.collectAsStateWithLifecycle()
+            ApertureTheme(themeOption = uiState.appSettings.appTheme) {
+                CameraScreen(viewModel = cameraViewModel)
             }
         }
     }

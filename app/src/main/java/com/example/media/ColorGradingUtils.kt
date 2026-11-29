@@ -23,13 +23,15 @@ object ColorGradingUtils {
         grading: ColorGradingConfig,
         mode: CameraMode,
         portraitLighting: PortraitLighting,
+        isFilterEnabled: Boolean = true,
     ): ColorMatrix? {
-        val filterValues = filter.colorMatrixValues
-        val hasPreset = filterValues != null && grading.intensity > 0.01f
+        val filterValues = if (isFilterEnabled) filter.colorMatrixValues else null
+        val hasPreset = isFilterEnabled && filterValues != null && grading.intensity > 0.01f
         val hasGrading =
-            abs(grading.tone) >= 0.02f ||
-                abs(grading.warmth) >= 0.02f ||
-                abs(grading.saturation) >= 0.02f
+            isFilterEnabled &&
+                (abs(grading.tone) >= 0.02f ||
+                    abs(grading.warmth) >= 0.02f ||
+                    abs(grading.saturation) >= 0.02f)
         val hasPortrait = mode == CameraMode.PORTRAIT && portraitLighting != PortraitLighting.NATURAL
 
         if (!hasPreset && !hasGrading && !hasPortrait) {
@@ -47,8 +49,8 @@ object ColorGradingUtils {
             combined.postConcat(ColorMatrix(blended))
         }
 
-        // 2. Apply iPhone-style 2D Color Pad: Warmth (X) + Tone (Y) + Vibrance/Saturation
-        if (abs(grading.warmth) >= 0.02f) {
+        // 2. Apply 2D Color Pad: Warmth (X) + Tone (Y) + Vibrance/Saturation
+        if (isFilterEnabled && abs(grading.warmth) >= 0.02f) {
             val w = grading.warmth.coerceIn(-1f, 1f)
             val rScale = 1f + w * 0.14f
             val gScale = 1f + w * 0.03f
@@ -67,9 +69,8 @@ object ColorGradingUtils {
             )
         }
 
-        if (abs(grading.tone) >= 0.02f) {
+        if (isFilterEnabled && abs(grading.tone) >= 0.02f) {
             val tone = grading.tone.coerceIn(-1f, 1f)
-            // Negative tone deepens rich contrast & moody shadows; positive tone lifts shadows & brightens
             val contrast = if (tone < 0f) 1f + (-tone * 0.24f) else 1f - (tone * 0.08f)
             val offset = tone * 24f + (1f - contrast) * 128f * 0.35f
             combined.postConcat(
@@ -84,7 +85,7 @@ object ColorGradingUtils {
             )
         }
 
-        if (abs(grading.saturation) >= 0.02f) {
+        if (isFilterEnabled && abs(grading.saturation) >= 0.02f) {
             val sat = (1f + grading.saturation.coerceIn(-1f, 1f) * 0.65f).coerceIn(0.15f, 1.85f)
             val satMatrix = ColorMatrix().apply { setSaturation(sat) }
             combined.postConcat(satMatrix)
@@ -160,8 +161,15 @@ object ColorGradingUtils {
         grading: ColorGradingConfig,
         mode: CameraMode,
         portraitLighting: PortraitLighting,
+        isFilterEnabled: Boolean = true,
     ): ColorMatrixColorFilter? =
-        buildCombinedColorMatrix(filter, grading, mode, portraitLighting)?.let {
+        buildCombinedColorMatrix(
+            filter = filter,
+            grading = grading,
+            mode = mode,
+            portraitLighting = portraitLighting,
+            isFilterEnabled = isFilterEnabled,
+        )?.let {
             ColorMatrixColorFilter(it)
         }
 }

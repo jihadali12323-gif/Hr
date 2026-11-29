@@ -9,6 +9,8 @@ val CameraGlass = Color(0xA6141416)
 val CameraGlassBorder = Color(0x28FFFFFF)
 
 val CameraYellow = Color(0xFFFFD60A)
+val CinemaOrangeAccent = Color(0xFFFF7A21)
+val CharcoalSlateAccent = Color(0xFF64B5F6)
 val CameraRed = Color(0xFFFF3B30)
 val CameraGreen = Color(0xFF30D158)
 

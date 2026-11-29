@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Aperture"
+rootProject.name = "Zoomify Pro"
 
 include(":app")

@@ -16,13 +16,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -57,21 +56,24 @@ import com.example.model.CameraUiState
 import com.example.model.ColorGradingConfig
 import com.example.model.DrawerSection
 import com.example.model.PhotoFilter
+import com.example.ui.theme.CameraBlack
 import com.example.ui.theme.CameraGlassBorder
 import com.example.ui.theme.CameraTextPrimary
 import com.example.ui.theme.CameraTextSecondary
-import com.example.ui.theme.CameraYellow
+import com.example.ui.theme.LocalAccentColor
 import kotlin.math.roundToInt
 
 @Composable
 fun ColorStylesSheet(
     uiState: CameraUiState,
     onSelectFilter: (PhotoFilter) -> Unit,
+    onToggleFilterEnabled: (Boolean) -> Unit,
     onUpdateGrading: (tone: Float, warmth: Float, saturation: Float, intensity: Float) -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     AnimatedVisibility(
         visible = uiState.drawerSection == DrawerSection.COLOR_STYLES && !uiState.isRecording,
         enter = expandVertically() + fadeIn(),
@@ -80,20 +82,22 @@ fun ColorStylesSheet(
     ) {
         val grading = uiState.colorGrading
         val haptic = LocalHapticFeedback.current
+        val enabled = uiState.isFilterEnabled
 
-        Column(
+        CinematicGlassPanel(
+            shape = RoundedCornerShape(26.dp),
+            cornerRadius = 26.dp,
+            blurRadius = 22.dp,
             modifier =
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     .fillMaxWidth()
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
-                        cornerRadius = 26.dp,
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
                     .testTag("color_styles_sheet"),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Header row: Color Styles title + Reset + Done
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+            // Header row: Title + Filter ON/OFF Toggle + Reset + Done
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -110,23 +114,49 @@ fun ColorStylesSheet(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = stringResource(uiState.activeFilter.labelRes),
+                        text =
+                            if (enabled) stringResource(uiState.activeFilter.labelRes)
+                            else stringResource(R.string.label_filter_bypassed),
                         style = MaterialTheme.typography.labelSmall,
-                        color = CameraYellow,
+                        color = if (enabled) accent else CameraTextSecondary,
                         fontWeight = FontWeight.SemiBold,
                         modifier =
                             Modifier.clip(RoundedCornerShape(10.dp))
-                                .background(CameraYellow.copy(alpha = 0.16f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .background(
+                                    if (enabled) accent.copy(alpha = 0.16f)
+                                    else Color(0x22FFFFFF)
+                                )
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleFilterEnabled(!enabled)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .testTag("filter_bypass_toggle"),
                     )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Text(
+                        text = if (enabled) "ON" else "OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (enabled) CameraBlack else CameraTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        modifier =
+                            Modifier.clip(RoundedCornerShape(14.dp))
+                                .background(if (enabled) accent else Color(0x28FFFFFF))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleFilterEnabled(!enabled)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                .testTag("filter_on_off_button"),
+                    )
+
                     if (uiState.hasCustomColorStyle) {
-                        Row(
+                        Box(
                             modifier =
                                 Modifier.clip(RoundedCornerShape(14.dp))
                                     .background(Color(0x24FFFFFF))
@@ -135,33 +165,27 @@ fun ColorStylesSheet(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onReset()
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .padding(horizontal = 7.dp, vertical = 5.dp)
                                     .testTag("color_styles_reset"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = stringResource(R.string.action_reset),
                                 tint = CameraTextPrimary,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.action_reset),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CameraTextPrimary,
-                                fontSize = 11.sp,
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }
+
                     Text(
                         text = stringResource(R.string.action_done),
                         style = MaterialTheme.typography.labelSmall,
-                        color = CameraYellow,
+                        color = accent,
                         fontWeight = FontWeight.Bold,
                         modifier =
                             Modifier.clip(RoundedCornerShape(14.dp))
-                                .background(CameraYellow.copy(alpha = 0.18f))
+                                .background(accent.copy(alpha = 0.18f))
                                 .clickable(onClick = onClose)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                                 .testTag("color_styles_done"),
@@ -169,14 +193,15 @@ fun ColorStylesSheet(
                 }
             }
 
-            // 2D Interactive Tone x Warmth Control Pad + Right Sliders
+            // 2D Interactive Tone x Warmth Control Pad + Intensity & Vibrance Sliders
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ToneWarmthPad(
                     grading = grading,
+                    accent = accent,
                     onUpdatePad = { newWarmth, newTone ->
                         onUpdateGrading(
                             newTone,
@@ -185,7 +210,7 @@ fun ColorStylesSheet(
                             grading.intensity,
                         )
                     },
-                    modifier = Modifier.size(136.dp),
+                    modifier = Modifier.size(132.dp),
                 )
 
                 Column(
@@ -228,8 +253,8 @@ fun ColorStylesSheet(
                         valueRange = 0f..1f,
                         colors =
                             SliderDefaults.colors(
-                                thumbColor = CameraYellow,
-                                activeTrackColor = CameraYellow,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = CameraGlassBorder,
                             ),
                         modifier = Modifier.height(28.dp).testTag("color_intensity_slider"),
@@ -251,8 +276,8 @@ fun ColorStylesSheet(
                         valueRange = -1f..1f,
                         colors =
                             SliderDefaults.colors(
-                                thumbColor = CameraYellow,
-                                activeTrackColor = CameraYellow,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = CameraGlassBorder,
                             ),
                         modifier = Modifier.height(28.dp).testTag("color_saturation_slider"),
@@ -260,7 +285,7 @@ fun ColorStylesSheet(
                 }
             }
 
-            // 14 Photographic / TikTok Color Styles Carousel
+            // Cinematic Filters Carousel (Natural, Cinematic, Golden Hour, Teal & Orange, Cool Matte, Warm Film, Bleach Bypass, Mono Classic + Extras)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -269,7 +294,8 @@ fun ColorStylesSheet(
                 PhotoFilter.entries.forEach { filter ->
                     ColorStyleChip(
                         filter = filter,
-                        selected = uiState.activeFilter == filter,
+                        selected = enabled && uiState.activeFilter == filter,
+                        accent = accent,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectFilter(filter)
@@ -278,12 +304,14 @@ fun ColorStylesSheet(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 private fun ToneWarmthPad(
     grading: ColorGradingConfig,
+    accent: Color,
     onUpdatePad: (warmth: Float, tone: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -311,7 +339,6 @@ private fun ToneWarmthPad(
                 .testTag("tone_warmth_pad")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Horizontal Cool (left) <-> Warm (right)
             drawRect(
                 brush =
                     Brush.horizontalGradient(
@@ -320,7 +347,6 @@ private fun ToneWarmthPad(
                         1.0f to Color(0xCCD97724),
                     )
             )
-            // Vertical Bright/Airy (top) <-> Deep Contrast (bottom)
             drawRect(
                 brush =
                     Brush.verticalGradient(
@@ -330,14 +356,12 @@ private fun ToneWarmthPad(
                     )
             )
 
-            // Fine quadrant grid dots / crosshair
             val midX = size.width / 2f
             val midY = size.height / 2f
             val lineColor = Color.White.copy(alpha = 0.25f)
             drawLine(lineColor, Offset(midX, 0f), Offset(midX, size.height), strokeWidth = 1.dp.toPx())
             drawLine(lineColor, Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1.dp.toPx())
 
-            // Active Puck Position
             val px = ((grading.warmth + 1f) / 2f).coerceIn(0.06f, 0.94f) * size.width
             val py = ((1f - grading.tone) / 2f).coerceIn(0.06f, 0.94f) * size.height
             drawCircle(
@@ -346,7 +370,7 @@ private fun ToneWarmthPad(
                 center = Offset(px, py),
             )
             drawCircle(
-                color = CameraYellow,
+                color = accent,
                 radius = 8.dp.toPx(),
                 center = Offset(px, py),
             )
@@ -364,6 +388,7 @@ private fun ToneWarmthPad(
 private fun ColorStyleChip(
     filter: PhotoFilter,
     selected: Boolean,
+    accent: Color,
     onClick: () -> Unit,
 ) {
     Column(
@@ -387,7 +412,7 @@ private fun ColorStyleChip(
                     )
                     .border(
                         width = if (selected) 2.2.dp else 1.dp,
-                        color = if (selected) CameraYellow else Color(0x66FFFFFF),
+                        color = if (selected) accent else Color(0x66FFFFFF),
                         shape = CircleShape,
                     ),
             contentAlignment = Alignment.Center,
@@ -405,7 +430,7 @@ private fun ColorStyleChip(
             text = stringResource(filter.labelRes),
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
-            color = if (selected) CameraYellow else CameraTextSecondary,
+            color = if (selected) accent else CameraTextSecondary,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }

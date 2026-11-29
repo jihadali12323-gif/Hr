@@ -43,7 +43,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -70,14 +69,18 @@ import com.example.media.PortraitBlurProcessor
 import com.example.model.AspectRatioOption
 import com.example.model.CameraMode
 import com.example.model.CameraUiState
+import com.example.model.DrawerSection
 import com.example.model.FocusLockState
+import com.example.model.GridStyle
 import com.example.model.PortraitBlurStyle
 import com.example.model.PortraitLighting
 import com.example.model.VideoStabilizationMode
+import com.example.model.WhiteBalanceMode
+import com.example.ui.formatShutterLabel
 import com.example.ui.theme.CameraBlack
 import com.example.ui.theme.CameraTextPrimary
-import com.example.ui.theme.CameraYellow
 import com.example.ui.theme.GridLineColor
+import com.example.ui.theme.LocalAccentColor
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -97,6 +100,7 @@ fun ViewfinderStage(
     onPinchZoom: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     val currentZoom by rememberUpdatedState(uiState.zoomRatio)
     val minZoom by rememberUpdatedState(uiState.capabilities.minZoomRatio)
     val maxZoom by rememberUpdatedState(uiState.capabilities.maxZoomRatio)
@@ -108,8 +112,6 @@ fun ViewfinderStage(
     var previewViewLocal by remember { mutableStateOf<PreviewView?>(null) }
     var liveBokehBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    // Unified live camera frame sampler: produces frosted blurry Liquid Glass backdrop in ALL modes
-    // and optical depth-of-field bokeh when Portrait Mode is active.
     LaunchedEffect(previewViewLocal, uiState.isCapturing) {
         val pv = previewViewLocal ?: return@LaunchedEffect
         while (isActive) {
@@ -152,7 +154,6 @@ fun ViewfinderStage(
         }
     }
 
-    // Shutter blink alpha animation
     val shutterBlinkAlpha = remember { Animatable(0f) }
     LaunchedEffect(uiState.shutterFlashTick) {
         if (uiState.shutterFlashTick > 0L) {
@@ -209,6 +210,7 @@ fun ViewfinderStage(
             remember(
                 uiState.activeFilter,
                 uiState.colorGrading,
+                uiState.isFilterEnabled,
                 uiState.mode,
                 uiState.portraitLighting,
             ) {
@@ -217,6 +219,7 @@ fun ViewfinderStage(
                     grading = uiState.colorGrading,
                     mode = uiState.mode,
                     portraitLighting = uiState.portraitLighting,
+                    isFilterEnabled = uiState.isFilterEnabled,
                 )
             }
 
@@ -278,7 +281,7 @@ fun ViewfinderStage(
                 },
         )
 
-        // Live Optical Depth-of-Field Bokeh Blur & iPhone Portrait Lighting Backdrop
+        // Live Optical Depth-of-Field Bokeh Blur & Portrait Lighting Backdrop
         if (uiState.mode == CameraMode.PORTRAIT) {
             val focusX = uiState.portraitFocalPoint.normalizedX
             val focusY = uiState.portraitFocalPoint.normalizedY
@@ -379,7 +382,7 @@ fun ViewfinderStage(
             }
         }
 
-        // Subtle Aspect Framing Guide when 1:1 Square is selected
+        // Aspect Framing Guide when 1:1 Square is selected
         if (uiState.effectiveAspectRatio == AspectRatioOption.SQUARE) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val squareSide = size.width
@@ -398,30 +401,54 @@ fun ViewfinderStage(
             }
         }
 
-        // Rule of Thirds Grid
-        if (uiState.showGrid) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 0.75.dp.toPx()
-                val thirdW = size.width / 3f
-                val thirdH = size.height / 3f
-                drawLine(GridLineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), stroke)
-                drawLine(
-                    GridLineColor,
-                    Offset(thirdW * 2f, 0f),
-                    Offset(thirdW * 2f, size.height),
-                    stroke,
-                )
-                drawLine(GridLineColor, Offset(0f, thirdH), Offset(size.width, thirdH), stroke)
-                drawLine(
-                    GridLineColor,
-                    Offset(0f, thirdH * 2f),
-                    Offset(size.width, thirdH * 2f),
-                    stroke,
-                )
+        // Selectable Composition Grid Overlays
+        when (uiState.gridStyle) {
+            GridStyle.OFF -> Unit
+            GridStyle.RULE_OF_THIRDS -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 0.8.dp.toPx()
+                    val thirdW = size.width / 3f
+                    val thirdH = size.height / 3f
+                    drawLine(GridLineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), stroke)
+                    drawLine(GridLineColor, Offset(thirdW * 2f, 0f), Offset(thirdW * 2f, size.height), stroke)
+                    drawLine(GridLineColor, Offset(0f, thirdH), Offset(size.width, thirdH), stroke)
+                    drawLine(GridLineColor, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), stroke)
+                }
+            }
+            GridStyle.GOLDEN_RATIO -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 0.8.dp.toPx()
+                    val phiA = 0.382f
+                    val phiB = 0.618f
+                    drawLine(GridLineColor, Offset(size.width * phiA, 0f), Offset(size.width * phiA, size.height), stroke)
+                    drawLine(GridLineColor, Offset(size.width * phiB, 0f), Offset(size.width * phiB, size.height), stroke)
+                    drawLine(GridLineColor, Offset(0f, size.height * phiA), Offset(size.width, size.height * phiA), stroke)
+                    drawLine(GridLineColor, Offset(0f, size.height * phiB), Offset(size.width, size.height * phiB), stroke)
+                }
+            }
+            GridStyle.SQUARE_4X4 -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 0.75.dp.toPx()
+                    for (i in 1..3) {
+                        val x = size.width * (i / 4f)
+                        val y = size.height * (i / 4f)
+                        drawLine(GridLineColor, Offset(x, 0f), Offset(x, size.height), stroke)
+                        drawLine(GridLineColor, Offset(0f, y), Offset(size.width, y), stroke)
+                    }
+                }
+            }
+            GridStyle.CROSSHAIR -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 0.9.dp.toPx()
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    drawLine(GridLineColor, Offset(cx, 0f), Offset(cx, size.height), stroke)
+                    drawLine(GridLineColor, Offset(0f, cy), Offset(size.width, cy), stroke)
+                }
             }
         }
 
-        // iOS 27 Center Crosshair Level (+)
+        // Center Crosshair Level (+)
         if (uiState.showLevel) {
             val roll = if (uiState.hasAccelerometer) uiState.rollDegrees else 0f
             val isLevel = abs(roll) < 1.5f
@@ -450,7 +477,7 @@ fun ViewfinderStage(
 
                 rotate(degrees = -roll, pivot = Offset(cx, cy)) {
                     val accentColor =
-                        if (isLevel) CameraYellow else CameraYellow.copy(alpha = 0.82f)
+                        if (isLevel) accent else accent.copy(alpha = 0.82f)
                     drawLine(
                         color = accentColor,
                         start = Offset(cx - span * 0.85f, cy),
@@ -483,7 +510,7 @@ fun ViewfinderStage(
             }
         }
 
-        // S26 Horizon Lock Active Level Bar & HUD Badge
+        // Horizon Lock HUD Badge
         if (uiState.mode.isVideoMode &&
             uiState.stabilizationMode == VideoStabilizationMode.HORIZON_LOCK
         ) {
@@ -492,14 +519,14 @@ fun ViewfinderStage(
                 val cy = size.height * 0.45f
                 val halfBar = 58.dp.toPx()
                 drawLine(
-                    color = CameraYellow.copy(alpha = 0.85f),
+                    color = accent.copy(alpha = 0.85f),
                     start = Offset(cx - halfBar, cy),
                     end = Offset(cx - 14.dp.toPx(), cy),
                     strokeWidth = 2.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
                 drawLine(
-                    color = CameraYellow.copy(alpha = 0.85f),
+                    color = accent.copy(alpha = 0.85f),
                     start = Offset(cx + 14.dp.toPx(), cy),
                     end = Offset(cx + halfBar, cy),
                     strokeWidth = 2.dp.toPx(),
@@ -514,7 +541,7 @@ fun ViewfinderStage(
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(16.dp),
                             cornerRadius = 16.dp,
-                            tintColor = Color(0x30FFD60A),
+                            tintColor = accent.copy(alpha = 0.20f),
                         )
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                         .testTag("horizon_lock_hud"),
@@ -524,7 +551,7 @@ fun ViewfinderStage(
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = CameraYellow,
+                    tint = accent,
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
@@ -535,16 +562,44 @@ fun ViewfinderStage(
                             uiState.continuousRollDegrees,
                         ),
                     style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
-                    color = CameraYellow,
+                    color = accent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                 )
             }
         }
 
-        // Persistent AE/AF Focus Lock Badge (tap to unlock back to Continuous AF)
+        // Compact Pro Manual Override Telemetry Pill (visible when Pro overrides are active and drawer closed)
+        val manual = uiState.manualControls
+        if (manual.hasAnyManualOverride &&
+            uiState.drawerSection == DrawerSection.NONE &&
+            !uiState.isRecording
+        ) {
+            val parts =
+                buildList {
+                    if (!manual.isIsoAuto) add("ISO ${manual.isoValue}")
+                    if (!manual.isShutterAuto) add(formatShutterLabel(manual.shutterSpeedNs))
+                    if (manual.isManualFocus) add("MF")
+                    if (manual.whiteBalance != WhiteBalanceMode.AUTO) add(manual.whiteBalance.label)
+                }
+            Text(
+                text = parts.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                modifier =
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(top = 66.dp)
+                        .liquidGlassSurface(shape = RoundedCornerShape(12.dp), cornerRadius = 12.dp)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .testTag("pro_telemetry_hud"),
+            )
+        }
+
+        // Persistent AE/AF Focus Lock Badge
         AnimatedVisibility(
-            visible = uiState.isFocusLocked && !uiState.isRecording,
+            visible = uiState.isFocusLocked && !uiState.isRecording && !manual.isManualFocus,
             enter = fadeIn() + scaleIn(initialScale = 0.9f),
             exit = fadeOut(),
             modifier =
@@ -571,9 +626,9 @@ fun ViewfinderStage(
                     Modifier.liquidGlassSurface(
                             shape = RoundedCornerShape(16.dp),
                             cornerRadius = 16.dp,
-                            tintColor = Color(0x36FFD60A),
+                            tintColor = accent.copy(alpha = 0.22f),
                         )
-                        .border(1.dp, CameraYellow.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
                         .clickable(onClick = onUnlockFocus)
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                         .testTag("af_ae_lock_badge"),
@@ -583,38 +638,41 @@ fun ViewfinderStage(
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = stringResource(R.string.cd_focus_lock),
-                    tint = CameraYellow,
+                    tint = accent,
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
                     text = lockLabel,
                     style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
-                    color = CameraYellow,
+                    color = accent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                 )
             }
         }
 
-        // Crisp Large 4-Corner Auto-Focus / Tap-to-Focus Reticle
-        val activeFocus = uiState.focusPoint
-        if (activeFocus != null) {
-            FocusReticleOverlay(
-                normalizedX = activeFocus.normalizedX,
-                normalizedY = activeFocus.normalizedY,
-                focusId = activeFocus.id,
-                isLocked = uiState.isFocusLocked,
-                isSubtleAuto = false,
-            )
-        } else if (!uiState.isRecording) {
-            // Subtle large center Auto-Focus zone indicator so focus stays steady without drifting
-            FocusReticleOverlay(
-                normalizedX = 0.5f,
-                normalizedY = 0.45f,
-                focusId = 0L,
-                isLocked = false,
-                isSubtleAuto = true,
-            )
+        // Focus Reticle
+        if (!manual.isManualFocus) {
+            val activeFocus = uiState.focusPoint
+            if (activeFocus != null) {
+                FocusReticleOverlay(
+                    normalizedX = activeFocus.normalizedX,
+                    normalizedY = activeFocus.normalizedY,
+                    focusId = activeFocus.id,
+                    isLocked = uiState.isFocusLocked,
+                    accent = accent,
+                    isSubtleAuto = false,
+                )
+            } else if (!uiState.isRecording) {
+                FocusReticleOverlay(
+                    normalizedX = 0.5f,
+                    normalizedY = 0.45f,
+                    focusId = 0L,
+                    isLocked = false,
+                    accent = accent,
+                    isSubtleAuto = true,
+                )
+            }
         }
 
         // Countdown Timer Numeral Overlay
@@ -655,6 +713,7 @@ private fun FocusReticleOverlay(
     normalizedY: Float,
     focusId: Long,
     isLocked: Boolean,
+    accent: Color,
     isSubtleAuto: Boolean = false,
 ) {
     val reticleScale = remember(focusId) { Animatable(if (isSubtleAuto) 1f else 1.22f) }
@@ -663,7 +722,7 @@ private fun FocusReticleOverlay(
             reticleScale.animateTo(
                 targetValue = 1f,
                 animationSpec =
-                    androidx.compose.animation.core.spring(
+                    spring(
                         dampingRatio = 0.78f,
                         stiffness = Spring.StiffnessMediumLow,
                     ),
@@ -695,62 +754,22 @@ private fun FocusReticleOverlay(
             val stroke = if (isSubtleAuto) 1.4.dp.toPx() else 2.2.dp.toPx()
             val bracketColor =
                 when {
-                    isLocked -> CameraYellow.copy(alpha = 0.96f)
+                    isLocked -> accent.copy(alpha = 0.96f)
                     isSubtleAuto -> Color.White.copy(alpha = 0.24f)
                     else -> Color.White.copy(alpha = 0.94f)
                 }
 
-            // Top-Left bracket
             drawLine(bracketColor, Offset(o, o), Offset(o + corner, o), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(o, o), Offset(o, o + corner), stroke, StrokeCap.Round)
 
-            // Top-Right bracket
-            drawLine(
-                bracketColor,
-                Offset(o + len - corner, o),
-                Offset(o + len, o),
-                stroke,
-                StrokeCap.Round,
-            )
-            drawLine(
-                bracketColor,
-                Offset(o + len, o),
-                Offset(o + len, o + corner),
-                stroke,
-                StrokeCap.Round,
-            )
+            drawLine(bracketColor, Offset(o + len - corner, o), Offset(o + len, o), stroke, StrokeCap.Round)
+            drawLine(bracketColor, Offset(o + len, o), Offset(o + len, o + corner), stroke, StrokeCap.Round)
 
-            // Bottom-Left bracket
-            drawLine(
-                bracketColor,
-                Offset(o, o + len - corner),
-                Offset(o, o + len),
-                stroke,
-                StrokeCap.Round,
-            )
-            drawLine(
-                bracketColor,
-                Offset(o, o + len),
-                Offset(o + corner, o + len),
-                stroke,
-                StrokeCap.Round,
-            )
+            drawLine(bracketColor, Offset(o, o + len - corner), Offset(o, o + len), stroke, StrokeCap.Round)
+            drawLine(bracketColor, Offset(o, o + len), Offset(o + corner, o + len), stroke, StrokeCap.Round)
 
-            // Bottom-Right bracket
-            drawLine(
-                bracketColor,
-                Offset(o + len - corner, o + len),
-                Offset(o + len, o + len),
-                stroke,
-                StrokeCap.Round,
-            )
-            drawLine(
-                bracketColor,
-                Offset(o + len, o + len - corner),
-                Offset(o + len, o + len),
-                stroke,
-                StrokeCap.Round,
-            )
+            drawLine(bracketColor, Offset(o + len - corner, o + len), Offset(o + len, o + len), stroke, StrokeCap.Round)
+            drawLine(bracketColor, Offset(o + len, o + len - corner), Offset(o + len, o + len), stroke, StrokeCap.Round)
         }
     }
 }

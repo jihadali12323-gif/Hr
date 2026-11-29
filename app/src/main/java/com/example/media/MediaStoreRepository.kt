@@ -6,12 +6,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -24,11 +22,11 @@ import com.example.model.ColorGradingConfig
 import com.example.model.PhotoFilter
 import com.example.model.PortraitBlurStyle
 import com.example.model.PortraitLighting
+import com.example.model.SaveLocationOption
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,7 +35,9 @@ class MediaStoreRepository(private val context: Context) {
 
     private val fileNameFormatter = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
 
-    fun createVideoMediaStoreOptions(): Pair<ContentValues, Uri> {
+    fun createVideoMediaStoreOptions(
+        saveLocation: SaveLocationOption = SaveLocationOption.ZOOMIFY_PRO,
+    ): Pair<ContentValues, Uri> {
         val name = "VID_${fileNameFormatter.format(Date())}.mp4"
         val values =
             ContentValues().apply {
@@ -46,11 +46,47 @@ class MediaStoreRepository(private val context: Context) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(
                         MediaStore.Video.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_MOVIES}/Aperture",
+                        saveLocation.videoRelativePath,
                     )
                 }
             }
         return values to MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+    }
+
+    fun createRawDngMediaStoreOptions(
+        saveLocation: SaveLocationOption = SaveLocationOption.ZOOMIFY_PRO,
+    ): Pair<ContentValues, Uri> {
+        val name = "RAW_${fileNameFormatter.format(Date())}.dng"
+        val values =
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        saveLocation.imageRelativePath,
+                    )
+                }
+            }
+        return values to MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    }
+
+    fun createJpegMediaStoreOptions(
+        saveLocation: SaveLocationOption = SaveLocationOption.ZOOMIFY_PRO,
+    ): Pair<ContentValues, Uri> {
+        val name = "IMG_${fileNameFormatter.format(Date())}.jpg"
+        val values =
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        saveLocation.imageRelativePath,
+                    )
+                }
+            }
+        return values to MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
 
     suspend fun saveCapturedPhoto(
@@ -59,12 +95,17 @@ class MediaStoreRepository(private val context: Context) {
         aspectRatio: AspectRatioOption,
         filter: PhotoFilter,
         colorGrading: ColorGradingConfig = ColorGradingConfig(),
+        isFilterEnabled: Boolean = true,
         mode: CameraMode,
         portraitLighting: PortraitLighting,
         portraitBlurStyle: PortraitBlurStyle = PortraitBlurStyle.CREAMY,
         portraitAperture: Float = 2.4f,
         focusNormX: Float = 0.5f,
         focusNormY: Float = 0.43f,
+        jpegQuality: Int = 95,
+        saveLocation: SaveLocationOption = SaveLocationOption.ZOOMIFY_PRO,
+        isoLabel: String? = null,
+        shutterLabel: String? = null,
     ): Result<CapturedMedia> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -114,6 +155,7 @@ class MediaStoreRepository(private val context: Context) {
                         source = croppedBitmap,
                         filter = filter,
                         colorGrading = colorGrading,
+                        isFilterEnabled = isFilterEnabled,
                         mode = mode,
                         portraitLighting = portraitLighting,
                         portraitBlurStyle = portraitBlurStyle,
@@ -136,7 +178,7 @@ class MediaStoreRepository(private val context: Context) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             put(
                                 MediaStore.Images.Media.RELATIVE_PATH,
-                                "${Environment.DIRECTORY_PICTURES}/Aperture",
+                                saveLocation.imageRelativePath,
                             )
                             put(MediaStore.Images.Media.IS_PENDING, 1)
                         }
@@ -149,7 +191,12 @@ class MediaStoreRepository(private val context: Context) {
 
                 try {
                     resolver.openOutputStream(uri)?.use { stream ->
-                        if (!styledBitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) {
+                        if (!styledBitmap.compress(
+                                Bitmap.CompressFormat.JPEG,
+                                jpegQuality.coerceIn(70, 100),
+                                stream,
+                            )
+                        ) {
                             throw IOException("Failed to compress JPEG output")
                         }
                     } ?: throw IOException("Failed to open output stream for $uri")
@@ -176,6 +223,10 @@ class MediaStoreRepository(private val context: Context) {
                     width = contentValues.getAsInteger(MediaStore.Images.Media.WIDTH) ?: 0,
                     height = contentValues.getAsInteger(MediaStore.Images.Media.HEIGHT) ?: 0,
                     modeLabel = mode.name,
+                    mimeType = "image/jpeg",
+                    relativePath = saveLocation.imageRelativePath,
+                    isoLabel = isoLabel,
+                    shutterLabel = shutterLabel,
                 )
             }
         }
@@ -184,12 +235,15 @@ class MediaStoreRepository(private val context: Context) {
         bitmap: Bitmap,
         filter: PhotoFilter,
         colorGrading: ColorGradingConfig = ColorGradingConfig(),
+        isFilterEnabled: Boolean = true,
         mode: CameraMode,
         portraitLighting: PortraitLighting,
         portraitBlurStyle: PortraitBlurStyle = PortraitBlurStyle.CREAMY,
         portraitAperture: Float = 2.4f,
         focusNormX: Float = 0.5f,
         focusNormY: Float = 0.43f,
+        jpegQuality: Int = 95,
+        saveLocation: SaveLocationOption = SaveLocationOption.ZOOMIFY_PRO,
     ): Result<CapturedMedia> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -198,6 +252,7 @@ class MediaStoreRepository(private val context: Context) {
                         source = bitmap,
                         filter = filter,
                         colorGrading = colorGrading,
+                        isFilterEnabled = isFilterEnabled,
                         mode = mode,
                         portraitLighting = portraitLighting,
                         portraitBlurStyle = portraitBlurStyle,
@@ -220,7 +275,7 @@ class MediaStoreRepository(private val context: Context) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             put(
                                 MediaStore.Images.Media.RELATIVE_PATH,
-                                "${Environment.DIRECTORY_PICTURES}/Aperture",
+                                saveLocation.imageRelativePath,
                             )
                             put(MediaStore.Images.Media.IS_PENDING, 1)
                         }
@@ -233,7 +288,12 @@ class MediaStoreRepository(private val context: Context) {
 
                 try {
                     resolver.openOutputStream(uri)?.use { stream ->
-                        if (!styledBitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) {
+                        if (!styledBitmap.compress(
+                                Bitmap.CompressFormat.JPEG,
+                                jpegQuality.coerceIn(70, 100),
+                                stream,
+                            )
+                        ) {
                             throw IOException("Failed to compress JPEG output")
                         }
                     } ?: throw IOException("Failed to open output stream for $uri")
@@ -260,8 +320,143 @@ class MediaStoreRepository(private val context: Context) {
                     width = contentValues.getAsInteger(MediaStore.Images.Media.WIDTH) ?: 0,
                     height = contentValues.getAsInteger(MediaStore.Images.Media.HEIGHT) ?: 0,
                     modeLabel = mode.name,
+                    mimeType = "image/jpeg",
+                    relativePath = saveLocation.imageRelativePath,
                 )
             }
+        }
+
+    suspend fun saveCopyToStorage(media: CapturedMedia): Result<Uri> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver = context.contentResolver
+                val collection =
+                    if (media.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val ext =
+                    when {
+                        media.isVideo -> "mp4"
+                        media.displayName.endsWith(".dng", ignoreCase = true) -> "dng"
+                        else -> "jpg"
+                    }
+                val copyName = "COPY_${fileNameFormatter.format(Date())}.$ext"
+                val mime =
+                    when {
+                        media.isVideo -> "video/mp4"
+                        ext == "dng" -> "image/x-adobe-dng"
+                        else -> "image/jpeg"
+                    }
+                val values =
+                    ContentValues().apply {
+                        if (media.isVideo) {
+                            put(MediaStore.Video.Media.DISPLAY_NAME, copyName)
+                            put(MediaStore.Video.Media.MIME_TYPE, mime)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(
+                                    MediaStore.Video.Media.RELATIVE_PATH,
+                                    "${Environment.DIRECTORY_MOVIES}/ZoomifyPro",
+                                )
+                                put(MediaStore.Video.Media.IS_PENDING, 1)
+                            }
+                        } else {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, copyName)
+                            put(MediaStore.Images.Media.MIME_TYPE, mime)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(
+                                    MediaStore.Images.Media.RELATIVE_PATH,
+                                    "${Environment.DIRECTORY_PICTURES}/ZoomifyPro",
+                                )
+                                put(MediaStore.Images.Media.IS_PENDING, 1)
+                            }
+                        }
+                    }
+
+                val destUri =
+                    resolver.insert(collection, values)
+                        ?: throw IOException("Unable to allocate MediaStore copy")
+                try {
+                    resolver.openInputStream(media.uri)?.use { input ->
+                        resolver.openOutputStream(destUri)?.use { output ->
+                            input.copyTo(output)
+                        } ?: throw IOException("Unable to write copy")
+                    } ?: throw IOException("Unable to read source media")
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val publish = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }
+                        resolver.update(destUri, publish, null, null)
+                    }
+                } catch (t: Throwable) {
+                    resolver.delete(destUri, null, null)
+                    throw t
+                }
+                destUri
+            }
+        }
+
+    suspend fun loadExifDetails(media: CapturedMedia): CapturedMedia =
+        withContext(Dispatchers.IO) {
+            if (media.isVideo) return@withContext media
+            runCatching {
+                val resolver = context.contentResolver
+                var sizeBytes = media.sizeBytes
+                var relPath = media.relativePath
+                resolver.query(
+                    media.uri,
+                    arrayOf(
+                        MediaStore.Images.Media.SIZE,
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Images.Media.RELATIVE_PATH
+                        } else {
+                            MediaStore.Images.Media.DISPLAY_NAME
+                        },
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        sizeBytes = cursor.getLong(0)
+                        relPath = cursor.getString(1) ?: relPath
+                    }
+                }
+
+                var iso: String? = media.isoLabel
+                var shutter: String? = media.shutterLabel
+                var focal: String? = media.focalLengthLabel
+                var aperture: String? = media.apertureLabel
+                resolver.openInputStream(media.uri)?.use { stream ->
+                    val exif = ExifInterface(stream)
+                    iso =
+                        exif.getAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS)
+                            ?: exif.getAttribute("PhotographicSensitivity")
+                            ?: iso
+                    val expTime = exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0)
+                    if (expTime > 0.0) {
+                        shutter =
+                            if (expTime < 1.0) "1/${(1.0 / expTime).roundToInt()}s"
+                            else String.format(Locale.US, "%.1fs", expTime)
+                    }
+                    val focalVal = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0)
+                    if (focalVal > 0.0) {
+                        focal = String.format(Locale.US, "%.1f mm", focalVal)
+                    }
+                    val fNum = exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0)
+                    if (fNum > 0.0) {
+                        aperture = String.format(Locale.US, "ƒ/%.1f", fNum)
+                    }
+                }
+
+                media.copy(
+                    sizeBytes = sizeBytes,
+                    relativePath = relPath,
+                    isoLabel = iso,
+                    shutterLabel = shutter,
+                    focalLengthLabel = focal,
+                    apertureLabel = aperture,
+                )
+            }.getOrDefault(media)
         }
 
     suspend fun loadOwnedMedia(): List<CapturedMedia> =
@@ -276,16 +471,18 @@ class MediaStoreRepository(private val context: Context) {
                     MediaStore.Images.Media.DATE_ADDED,
                     MediaStore.Images.Media.WIDTH,
                     MediaStore.Images.Media.HEIGHT,
+                    MediaStore.Images.Media.SIZE,
+                    MediaStore.Images.Media.MIME_TYPE,
                 )
             val imageSelection =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+                    "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?)"
                 } else {
                     null
                 }
             val imageArgs =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    arrayOf("%Pictures/Aperture%")
+                    arrayOf("%ZoomifyPro%", "%Aperture%")
                 } else {
                     null
                 }
@@ -303,8 +500,10 @@ class MediaStoreRepository(private val context: Context) {
                     val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
                     val wCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
                     val hCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
+                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
                     var count = 0
-                    while (cursor.moveToNext() && count < 40) {
+                    while (cursor.moveToNext() && count < 60) {
                         val id = cursor.getLong(idCol)
                         val name = cursor.getString(nameCol) ?: "IMG_$id.jpg"
                         val dateSec = cursor.getLong(dateCol)
@@ -313,6 +512,7 @@ class MediaStoreRepository(private val context: Context) {
                                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                                 id,
                             )
+                        val isDng = name.endsWith(".dng", ignoreCase = true)
                         items.add(
                             CapturedMedia(
                                 uri = uri,
@@ -321,7 +521,9 @@ class MediaStoreRepository(private val context: Context) {
                                 timestampMs = dateSec * 1000L,
                                 width = cursor.getInt(wCol),
                                 height = cursor.getInt(hCol),
-                                modeLabel = "PHOTO",
+                                modeLabel = if (isDng) "RAW" else "PHOTO",
+                                sizeBytes = cursor.getLong(sizeCol),
+                                mimeType = cursor.getString(mimeCol) ?: "image/jpeg",
                             )
                         )
                         count++
@@ -337,16 +539,18 @@ class MediaStoreRepository(private val context: Context) {
                     MediaStore.Video.Media.WIDTH,
                     MediaStore.Video.Media.HEIGHT,
                     MediaStore.Video.Media.DURATION,
+                    MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.MIME_TYPE,
                 )
             val videoSelection =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
+                    "(${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?)"
                 } else {
                     null
                 }
             val videoArgs =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    arrayOf("%Movies/Aperture%")
+                    arrayOf("%ZoomifyPro%", "%Aperture%")
                 } else {
                     null
                 }
@@ -365,8 +569,10 @@ class MediaStoreRepository(private val context: Context) {
                     val wCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
                     val hCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
                     val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
                     var count = 0
-                    while (cursor.moveToNext() && count < 20) {
+                    while (cursor.moveToNext() && count < 30) {
                         val id = cursor.getLong(idCol)
                         val name = cursor.getString(nameCol) ?: "VID_$id.mp4"
                         val dateSec = cursor.getLong(dateCol)
@@ -385,6 +591,8 @@ class MediaStoreRepository(private val context: Context) {
                                 height = cursor.getInt(hCol),
                                 modeLabel = "VIDEO",
                                 durationMs = cursor.getLong(durCol),
+                                sizeBytes = cursor.getLong(sizeCol),
+                                mimeType = cursor.getString(mimeCol) ?: "video/mp4",
                             )
                         )
                         count++
@@ -433,6 +641,7 @@ class MediaStoreRepository(private val context: Context) {
         source: Bitmap,
         filter: PhotoFilter,
         colorGrading: ColorGradingConfig,
+        isFilterEnabled: Boolean,
         mode: CameraMode,
         portraitLighting: PortraitLighting,
         portraitBlurStyle: PortraitBlurStyle,
@@ -446,6 +655,7 @@ class MediaStoreRepository(private val context: Context) {
                 grading = colorGrading,
                 mode = mode,
                 portraitLighting = portraitLighting,
+                isFilterEnabled = isFilterEnabled,
             )
         val needsPortraitEffect = mode == CameraMode.PORTRAIT
         if (combinedMatrix == null && !needsPortraitEffect) {

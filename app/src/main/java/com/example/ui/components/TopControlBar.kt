@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +59,7 @@ import com.example.ui.theme.CameraGlass
 import com.example.ui.theme.CameraRed
 import com.example.ui.theme.CameraTextPrimary
 import com.example.ui.theme.CameraTextSecondary
-import com.example.ui.theme.CameraYellow
+import com.example.ui.theme.LocalAccentColor
 import java.util.Locale
 
 @Composable
@@ -69,9 +70,11 @@ fun TopControlBar(
     onFormatBadgeClick: () -> Unit,
     onStabilizationClick: () -> Unit,
     onColorStylesToggle: () -> Unit,
-    onSettingsToggle: () -> Unit,
+    onProDrawerToggle: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = LocalAccentColor.current
     Box(
         modifier =
             modifier
@@ -84,7 +87,7 @@ fun TopControlBar(
                     )
                 )
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
                 .height(48.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -113,9 +116,12 @@ fun TopControlBar(
 
                     Box(
                         modifier =
-                            Modifier.clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    if (uiState.isRecordingPaused) CameraGlass else CameraRed
+                            Modifier.liquidGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    cornerRadius = 18.dp,
+                                    tintColor =
+                                        if (uiState.isRecordingPaused) LiquidGlassBackdropTint
+                                        else CameraRed.copy(alpha = 0.45f),
                                 )
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                                 .testTag("recording_timer_pill")
@@ -129,7 +135,7 @@ fun TopControlBar(
                                     Modifier.size(7.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (uiState.isRecordingPaused) CameraYellow
+                                            if (uiState.isRecordingPaused) accent
                                             else CameraTextPrimary
                                         )
                             )
@@ -149,22 +155,39 @@ fun TopControlBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // Left & Center-Left existing controls (Level + Format/4K/FPS + Stabilization)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        // Settings Screen button
+                        Box(
+                            modifier =
+                                Modifier.minimumInteractiveComponentSize()
+                                    .size(36.dp)
+                                    .liquidGlassSurface(shape = CircleShape, cornerRadius = 18.dp)
+                                    .clickable(onClick = onOpenSettings)
+                                    .testTag("open_settings_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = stringResource(R.string.cd_open_settings),
+                                tint = CameraTextPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
                         val levelColor by
                             animateColorAsState(
                                 targetValue =
-                                    if (uiState.showLevel) CameraYellow else CameraTextSecondary,
+                                    if (uiState.showLevel) accent else CameraTextSecondary,
                                 label = "levelToggleColor",
                             )
                         Box(
                             modifier =
                                 Modifier.minimumInteractiveComponentSize()
-                                    .size(38.dp)
-                                    .liquidGlassSurface(shape = CircleShape, cornerRadius = 19.dp)
+                                    .size(36.dp)
+                                    .liquidGlassSurface(shape = CircleShape, cornerRadius = 18.dp)
                                     .clickable(onClick = onToggleLevel)
                                     .testTag("level_toggle_button"),
                             contentAlignment = Alignment.Center,
@@ -173,7 +196,7 @@ fun TopControlBar(
                                 imageVector = Icons.Rounded.Vibration,
                                 contentDescription = stringResource(R.string.cd_level_toggle),
                                 tint = levelColor,
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
 
@@ -189,20 +212,19 @@ fun TopControlBar(
                             )
                         }
 
-                        // iPhone-style Color Change & Styles Palette Toggle
                         val colorActive =
                             uiState.drawerSection == DrawerSection.COLOR_STYLES ||
                                 uiState.hasCustomColorStyle
                         Box(
                             modifier =
                                 Modifier.minimumInteractiveComponentSize()
-                                    .size(38.dp)
+                                    .size(36.dp)
                                     .liquidGlassSurface(
                                         shape = CircleShape,
-                                        cornerRadius = 19.dp,
+                                        cornerRadius = 18.dp,
                                         tintColor =
                                             if (uiState.drawerSection == DrawerSection.COLOR_STYLES)
-                                                Color(0x30FFD60A)
+                                                accent.copy(alpha = 0.22f)
                                             else LiquidGlassBackdropTint,
                                     )
                                     .clickable(onClick = onColorStylesToggle)
@@ -212,17 +234,17 @@ fun TopControlBar(
                             Icon(
                                 imageVector = Icons.Rounded.Palette,
                                 contentDescription = stringResource(R.string.cd_filter_toggle),
-                                tint = if (colorActive) CameraYellow else CameraTextPrimary,
-                                modifier = Modifier.size(19.dp),
+                                tint = if (colorActive) accent else CameraTextPrimary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
 
-                    // Top-Right Liquid Glass Capsule Pill: [ Flash | 6-Dot Menu ]
-                    // Matches iOS Camera top-right screenshot design exactly.
-                    val settingsActive =
+                    // Top-Right Liquid Glass Capsule Pill: [ Flash | 6-Dot Pro Controls ]
+                    val proActive =
                         uiState.drawerSection == DrawerSection.PRO_CONTROLS ||
-                            uiState.hasCustomColorStyle ||
+                            uiState.manualControls.hasAnyManualOverride ||
+                            uiState.rawCaptureEnabled ||
                             uiState.timerDuration != TimerDuration.OFF ||
                             uiState.exposureIndex != 0
                     val settingsCd = stringResource(R.string.cd_settings_toggle)
@@ -233,7 +255,7 @@ fun TopControlBar(
                                     shape = RoundedCornerShape(22.dp),
                                     cornerRadius = 22.dp,
                                 )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -242,17 +264,17 @@ fun TopControlBar(
                         Box(
                             modifier =
                                 Modifier.minimumInteractiveComponentSize()
-                                    .size(38.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .clickable(onClick = onSettingsToggle)
+                                    .clickable(onClick = onProDrawerToggle)
                                     .semantics { contentDescription = settingsCd }
                                     .testTag("pro_drawer_toggle"),
                             contentAlignment = Alignment.Center,
                         ) {
                             SixDotGridGlyph(
                                 color =
-                                    if (uiState.drawerSection != DrawerSection.NONE) CameraYellow
-                                    else if (settingsActive) CameraYellow.copy(alpha = 0.88f)
+                                    if (uiState.drawerSection == DrawerSection.PRO_CONTROLS) accent
+                                    else if (proActive) accent.copy(alpha = 0.88f)
                                     else CameraTextPrimary
                             )
                         }
@@ -268,8 +290,9 @@ private fun StabilizationPillButton(
     mode: VideoStabilizationMode,
     onClick: () -> Unit,
 ) {
+    val accent = LocalAccentColor.current
     val active = mode != VideoStabilizationMode.OFF
-    val tint = if (active) CameraYellow else CameraTextPrimary
+    val tint = if (active) accent else CameraTextPrimary
     val label =
         when (mode) {
             VideoStabilizationMode.OFF -> null
@@ -279,27 +302,27 @@ private fun StabilizationPillButton(
     Row(
         modifier =
             Modifier.minimumInteractiveComponentSize()
-                .height(38.dp)
+                .height(36.dp)
                 .liquidGlassSurface(
-                    shape = RoundedCornerShape(19.dp),
-                    cornerRadius = 19.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    cornerRadius = 18.dp,
                     tintColor =
-                        if (mode == VideoStabilizationMode.HORIZON_LOCK) Color(0x30FFD60A)
+                        if (mode == VideoStabilizationMode.HORIZON_LOCK) accent.copy(alpha = 0.22f)
                         else LiquidGlassBackdropTint,
                 )
                 .then(
                     if (active) {
                         Modifier.border(
                             width = 1.dp,
-                            color = CameraYellow.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(19.dp),
+                            color = accent.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(18.dp),
                         )
                     } else {
                         Modifier
                     }
                 )
                 .clickable(onClick = onClick)
-                .padding(horizontal = if (label != null) 10.dp else 9.dp)
+                .padding(horizontal = if (label != null) 9.dp else 8.dp)
                 .testTag("stabilization_toggle_button"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -310,7 +333,7 @@ private fun StabilizationPillButton(
                 else Icons.Rounded.ScreenRotation,
             contentDescription = stringResource(R.string.cd_stabilization_toggle),
             tint = tint,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(15.dp),
         )
         if (label != null) {
             Text(
@@ -318,7 +341,7 @@ private fun StabilizationPillButton(
                 style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                color = CameraYellow,
+                color = accent,
             )
         }
     }
@@ -329,11 +352,12 @@ private fun FlashIconButton(
     flashMode: FlashMode,
     onClick: () -> Unit,
 ) {
+    val accent = LocalAccentColor.current
     val flashColor by
         animateColorAsState(
             targetValue =
                 when (flashMode) {
-                    FlashMode.ON -> CameraYellow
+                    FlashMode.ON -> accent
                     FlashMode.AUTO -> CameraTextPrimary
                     FlashMode.OFF -> CameraTextPrimary.copy(alpha = 0.85f)
                 },
@@ -349,7 +373,7 @@ private fun FlashIconButton(
     Box(
         modifier =
             Modifier.minimumInteractiveComponentSize()
-                .size(38.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onClick)
                 .testTag("flash_toggle_button"),
@@ -359,7 +383,7 @@ private fun FlashIconButton(
             imageVector = flashIcon,
             contentDescription = stringResource(R.string.cd_flash_toggle),
             tint = flashColor,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }
@@ -369,14 +393,15 @@ private fun FormatResolutionPill(
     uiState: CameraUiState,
     onClick: () -> Unit,
 ) {
+    val accent = LocalAccentColor.current
     val formatCd = stringResource(R.string.cd_format_toggle)
     Box(
         modifier =
             Modifier.minimumInteractiveComponentSize()
-                .height(38.dp)
-                .liquidGlassSurface(shape = RoundedCornerShape(19.dp), cornerRadius = 19.dp)
+                .height(36.dp)
+                .liquidGlassSurface(shape = RoundedCornerShape(18.dp), cornerRadius = 18.dp)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 3.dp)
+                .padding(horizontal = 9.dp, vertical = 3.dp)
                 .semantics { contentDescription = formatCd }
                 .testTag("format_badge_button"),
         contentAlignment = Alignment.Center,
@@ -385,7 +410,7 @@ private fun FormatResolutionPill(
             val res = uiState.videoResolution
             val fps =
                 if (uiState.mode == CameraMode.SLO_MO) {
-                    if (res.targetFps >= 120) res.fpsLabel else "120"
+                    if (res.targetFps >= 120) res.fpsLabel else "${uiState.capabilities.maxSupportedFps}"
                 } else {
                     res.fpsLabel
                 }
@@ -404,7 +429,7 @@ private fun FormatResolutionPill(
                     modifier =
                         Modifier.clip(RoundedCornerShape(4.dp))
                             .background(CameraTextPrimary)
-                            .padding(horizontal = 5.dp, vertical = 0.5.dp),
+                            .padding(horizontal = 4.dp, vertical = 0.5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -417,29 +442,33 @@ private fun FormatResolutionPill(
                 }
             }
         } else {
-            val ratioLabel = uiState.effectiveAspectRatio.label
+            val badgeText =
+                if (uiState.rawCaptureEnabled && uiState.capabilities.supportsRawCapture) {
+                    "RAW"
+                } else {
+                    uiState.effectiveAspectRatio.label
+                }
             Text(
-                text = ratioLabel,
+                text = badgeText,
                 style = MaterialTheme.typography.labelSmall.copy(shadow = LiquidTextShadow),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = CameraTextPrimary,
+                color =
+                    if (uiState.rawCaptureEnabled && uiState.capabilities.supportsRawCapture) accent
+                    else CameraTextPrimary,
             )
         }
     }
 }
 
-/**
- * Crisp 6-dot (2 rows x 3 columns) icon matching the top-right iOS Camera pill in the screenshot.
- */
 @Composable
 private fun SixDotGridGlyph(color: Color) {
-    Canvas(modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = Modifier.size(19.dp)) {
         val colStep = size.width / 3.2f
         val rowStep = size.height / 3.2f
         val startX = (size.width - colStep * 2f) / 2f
         val startY = (size.height - rowStep) / 2f
-        val dotRadius = 2.0.dp.toPx()
+        val dotRadius = 1.9.dp.toPx()
         for (row in 0..1) {
             for (col in 0..2) {
                 drawCircle(

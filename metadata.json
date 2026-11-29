@@ -1,0 +1,6 @@
+{
+  "name": "Aperture",
+  "description": "Precision iOS-style camera app with live viewfinder controls, tap-to-focus, exposure slider, photographic filters, video recording, and quick review gallery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
